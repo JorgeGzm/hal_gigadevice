@@ -119,6 +119,47 @@ static void system_clock_50m_plldig(void);
 /* configure the system clock */
 void system_clock_config(void);
 
+/*
+ * Switch the system clock source in a single write: clearing SCS first would
+ * select the IRC16M for a moment.
+ */
+#define RCU_SCS_SET(src)        do {                                    \
+                                    uint32_t reg_ = RCU_CFG0;           \
+                                    reg_ &= ~RCU_CFG0_SCS;              \
+                                    reg_ |= (src);                      \
+                                    RCU_CFG0 = reg_;                    \
+                                } while(0)
+
+/* The following is to prevent Vcore fluctuations caused by frequency switching
+   (from the GD32VW55x firmware library V1.6.0): lower the AHB clock in steps
+   before leaving the PLL. */
+#define RCU_MODIFY(__delay)     do {                                    \
+                                    volatile uint32_t i_, reg_;         \
+                                    for(i_ = 0; i_ < (__delay); i_++){  \
+                                    }                                   \
+                                    reg_ = RCU_CFG0;                    \
+                                    reg_ &= ~RCU_CFG0_AHBPSC;           \
+                                    reg_ |= RCU_AHB_CKSYS_DIV2;         \
+                                    RCU_CFG0 = reg_;                    \
+                                    for(i_ = 0; i_ < (__delay); i_++){  \
+                                    }                                   \
+                                    reg_ = RCU_CFG0;                    \
+                                    reg_ &= ~RCU_CFG0_AHBPSC;           \
+                                    reg_ |= RCU_AHB_CKSYS_DIV4;         \
+                                    RCU_CFG0 = reg_;                    \
+                                    for(i_ = 0; i_ < (__delay); i_++){  \
+                                    }                                   \
+                                } while(0)
+
+/* software delay to prevent the impact of Vcore fluctuations */
+static void _soft_delay_(uint32_t time)
+{
+    volatile uint32_t i;
+
+    for(i = 0; i < time * 10U; i++){
+    }
+}
+
 /*!
     \brief      setup the microcontroller system, initialize the system
     \param[in]  none
@@ -130,7 +171,14 @@ void SystemInit (void)
     /* reset the RCU clock configuration to the default reset state */
     /* set IRC16MEN bit */
     RCU_CTL |= RCU_CTL_IRC16MEN;
+    while(0U == (RCU_CTL & RCU_CTL_IRC16MSTB)){
+    }
+    /* leaving the PLL (e.g. started by a bootloader): lower the AHB clock first */
+    if(RCU_SCSS_PLLDIG == (RCU_CFG0 & RCU_CFG0_SCSS)){
+        RCU_MODIFY(0x50);
+    }
     RCU_CFG0 &= ~RCU_CFG0_SCS;
+    _soft_delay_(200);
     /* reset CFG0 register */
     RCU_CFG0 = 0x00000000U;
     /* reset RCU_CFG1_RFPLLCALEN RCU_CFG1_RFPLLPU */
@@ -226,8 +274,7 @@ static void system_clock_16m_irc16m(void)
     RCU_CFG0 |= RCU_APB1_CKAHB_DIV1;
 
     /* select IRC16M as system clock */
-    RCU_CFG0 &= ~RCU_CFG0_SCS;
-    RCU_CFG0 |= RCU_CKSYSSRC_IRC16M;
+    RCU_SCS_SET(RCU_CKSYSSRC_IRC16M);
 
     /* wait until IRC16M is selected as system clock */
     while(RCU_SCSS_IRC16M != (RCU_CFG0 & RCU_CFG0_SCSS)){
@@ -273,8 +320,7 @@ static void system_clock_hxtal(void)
     RCU_CFG0 |= RCU_APB1_CKAHB_DIV1;
 
     /* select HXTAL as system clock */
-    RCU_CFG0 &= ~RCU_CFG0_SCS;
-    RCU_CFG0 |= RCU_CKSYSSRC_HXTAL;
+    RCU_SCS_SET(RCU_CKSYSSRC_HXTAL);
 
     /* wait until HXTAL is selected as system clock */
     while(RCU_SCSS_HXTAL != (RCU_CFG0 & RCU_CFG0_SCSS)){
@@ -333,8 +379,7 @@ static void system_clock_48m_irc16m(void)
     }
 
     /* select PLLDIG as system clock */
-    RCU_CFG0 &= ~RCU_CFG0_SCS;
-    RCU_CFG0 |= RCU_CKSYSSRC_PLLDIG;
+    RCU_SCS_SET(RCU_CKSYSSRC_PLLDIG);
 
     /* wait until PLLDIG is selected as system clock */
     while(RCU_SCSS_PLLDIG != (RCU_CFG0 & RCU_CFG0_SCSS)){
@@ -393,8 +438,7 @@ static void system_clock_160m_irc16m(void)
     }
 
     /* select PLLDIG as system clock */
-    RCU_CFG0 &= ~RCU_CFG0_SCS;
-    RCU_CFG0 |= RCU_CKSYSSRC_PLLDIG;
+    RCU_SCS_SET(RCU_CKSYSSRC_PLLDIG);
 
     /* wait until PLLDIG is selected as system clock */
     while(RCU_SCSS_PLLDIG != (RCU_CFG0 & RCU_CFG0_SCSS)){
@@ -464,8 +508,7 @@ static void system_clock_160m_hxtal(void)
     while(0U == (RCU_CTL & RCU_CTL_PLLDIGSTB)){
     }
     /* select PLLDIG as system clock */
-    RCU_CFG0 &= ~RCU_CFG0_SCS;
-    RCU_CFG0 |= RCU_CKSYSSRC_PLLDIG;
+    RCU_SCS_SET(RCU_CKSYSSRC_PLLDIG);
 
     /* wait until PLLDIG is selected as system clock */
     while(RCU_SCSS_PLLDIG != (RCU_CFG0 & RCU_CFG0_SCSS)){
@@ -533,8 +576,7 @@ static void system_clock_48m_hxtal(void)
     while(0U == (RCU_CTL & RCU_CTL_PLLDIGSTB)){
     }
     /* select PLL as system clock */
-    RCU_CFG0 &= ~RCU_CFG0_SCS;
-    RCU_CFG0 |= RCU_CKSYSSRC_PLLDIG;
+    RCU_SCS_SET(RCU_CKSYSSRC_PLLDIG);
 
     /* wait until PLL is selected as system clock */
     while(RCU_SCSS_PLLDIG != (RCU_CFG0 & RCU_CFG0_SCSS)){
@@ -605,8 +647,7 @@ static void system_clock_160m_40m_hxtal(void)
     while(0U == (RCU_CTL & RCU_CTL_PLLDIGSTB)){
     }
     /* select PLL as system clock */
-    RCU_CFG0 &= ~RCU_CFG0_SCS;
-    RCU_CFG0 |= RCU_CKSYSSRC_PLLDIG;
+    RCU_SCS_SET(RCU_CKSYSSRC_PLLDIG);
 
     /* wait until PLL is selected as system clock */
     while(RCU_SCSS_PLLDIG != (RCU_CFG0 & RCU_CFG0_SCSS)){
@@ -677,8 +718,7 @@ static void system_clock_80m_40m_hxtal(void)
     while(0U == (RCU_CTL & RCU_CTL_PLLDIGSTB)){
     }
     /* select PLL as system clock */
-    RCU_CFG0 &= ~RCU_CFG0_SCS;
-    RCU_CFG0 |= RCU_CKSYSSRC_PLLDIG;
+    RCU_SCS_SET(RCU_CKSYSSRC_PLLDIG);
 
     /* wait until PLL is selected as system clock */
     while(RCU_SCSS_PLLDIG != (RCU_CFG0 & RCU_CFG0_SCSS)){
@@ -758,8 +798,7 @@ static void system_clock_160m_26m_hxtal(void)
     while(0U == (RCU_CTL & RCU_CTL_PLLDIGSTB)){
     }
     /* select PLL as system clock */
-    RCU_CFG0 &= ~RCU_CFG0_SCS;
-    RCU_CFG0 |= RCU_CKSYSSRC_PLLDIG;
+    RCU_SCS_SET(RCU_CKSYSSRC_PLLDIG);
 
     /* wait until PLL is selected as system clock */
     while(RCU_SCSS_PLLDIG != (RCU_CFG0 & RCU_CFG0_SCSS)){
@@ -836,8 +875,7 @@ static void system_clock_160m_48m_hxtal(void)
     while(0U == (RCU_CTL & RCU_CTL_PLLDIGSTB)){
     }
     /* select PLL as system clock */
-    RCU_CFG0 &= ~RCU_CFG0_SCS;
-    RCU_CFG0 |= RCU_CKSYSSRC_PLLDIG;
+    RCU_SCS_SET(RCU_CKSYSSRC_PLLDIG);
 
     /* wait until PLL is selected as system clock */
     while(RCU_SCSS_PLLDIG != (RCU_CFG0 & RCU_CFG0_SCSS)){
@@ -910,8 +948,7 @@ static void system_clock_40m_40m_hxtal(void)
     while(0U == (RCU_CTL & RCU_CTL_PLLDIGSTB)){
     }
     /* select PLL as system clock */
-    RCU_CFG0 &= ~RCU_CFG0_SCS;
-    RCU_CFG0 |= RCU_CKSYSSRC_PLLDIG;
+    RCU_SCS_SET(RCU_CKSYSSRC_PLLDIG);
 
     /* wait until PLL is selected as system clock */
     while(RCU_SCSS_PLLDIG != (RCU_CFG0 & RCU_CFG0_SCSS)){
@@ -975,8 +1012,7 @@ static void system_clock_50m_plldig(void)
      while(0U == (RCU_CTL & RCU_CTL_PLLDIGSTB)){
      }
     /* select PLL as system clock */
-    RCU_CFG0 &= ~RCU_CFG0_SCS;
-    RCU_CFG0 |= RCU_CKSYSSRC_PLLDIG;
+    RCU_SCS_SET(RCU_CKSYSSRC_PLLDIG);
 
     /* wait until PLL is selected as system clock */
     while(RCU_SCSS_PLLDIG != (RCU_CFG0 & RCU_CFG0_SCSS)){
